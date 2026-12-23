@@ -30,11 +30,11 @@ export const authorizeEmployeeAccess = async (req, res, next) => {
     try {
         // 2. Find the employee record
         const [existingEmployees] = await pool.execute(
-            `SELECT id, user_id, department
+            `SELECT id, user_id, department_id
              FROM Employees
-             WHERE id = ?
+             WHERE id = ? AND organization_id = ?
              LIMIT 1`,
-            [employeeId]
+            [employeeId, req.user.organization_id]
         );
 
         const employee = existingEmployees[0];

@@ -23,35 +23,24 @@ KithHR is a Human Resource Management System designed to help organizations mana
 - Axios (Frontend integration)
 
 ## Project structure
-backend/
-│
-├── src/
-│   ├── config/
-│   │   └── database.ts
-│   │
-│   ├── controllers/
-│   │   ├── AuthController.ts
-│   │   ├── EmployeeController.ts
-│   │   ├── DepartmentController.ts
-│   │   └── DashboardController.ts
-│   │
-│   ├── middleware/
-│   │   ├── authMiddleware.ts
-│   │   └── roleMiddleware.ts
-│   │
-│   ├── routes/
-│   │   ├── authRoutes.ts
-│   │   ├── employeeRoutes.ts
-│   │   └── departmentRoutes.ts
-│   │
-│   ├── services/
-│   ├── types/
-│   └── server.ts
-│
-├── .env.example
-├── package.json
-├── tsconfig.json
-└── README.md
+
+Code is organized by feature. Each module has a route file (endpoints), a
+controller (request validation and responses) and a service (business logic and SQL).
+
+```
+├── config/database/db.js
+├── middlewares/          # Authentication and role checks shared by all modules
+├── migrations/
+├── modules/
+│   ├── Attendance/
+│   ├── Authentication/
+│   ├── Dashboard/
+│   ├── Department/
+│   ├── Employee/
+│   └── Role/
+├── utils/                # Shared helpers (activity logger, HttpError)
+└── server.js
+```
 
 ## Installation and setup instructions
 ## Installation and Setup

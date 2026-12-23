@@ -1,6 +1,6 @@
 import express from 'express';
 import { createRole, getRole, getRoleById, updateRolesId } 
-from '../controllers/roleController.js';
+from './role.controller.js';
 
 const router = express.Router();
 
