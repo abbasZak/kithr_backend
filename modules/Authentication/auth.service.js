@@ -1,4 +1,5 @@
 import pool from '../../config/database/db.js';
+import crypto from 'node:crypto';
 import bcrypt from 'bcrypt';
 import jwt from 'jsonwebtoken';
 import "dotenv/config";
@@ -128,4 +129,95 @@ export const login = async ({ email, password }) => {
       organization_id: user.organization_id,
     },
   };
+};
+
+// Turns an invited employee into a user who can log in.
+export const acceptInvite = async ({ token, password }) => {
+  // Only the hash is stored, so hash the token from the link to look it up.
+  const tokenHash = crypto.createHash("sha256").update(token).digest("hex");
+  const connection = await pool.getConnection();
+
+  try {
+    await connection.beginTransaction();
+
+    // Locked so the same link can't be accepted twice at the same time.
+    const [[invite]] = await connection.execute(
+      `SELECT i.id, e.id AS employeeId, e.user_id, e.name, e.email, e.organization_id
+       FROM employee_invitees i
+       JOIN employees e ON e.id = i.employee_id
+       WHERE i.token_hash = ?
+         AND i.accepted_at IS NULL
+         AND i.expires_at > NOW()
+         AND e.status <> 'Active'
+       FOR UPDATE`,
+      [tokenHash]
+    );
+
+    if (!invite) {
+      throw new HttpError(400, "This invitation link is invalid or has expired");
+    }
+
+    const [[existingUser]] = await connection.execute(
+      "SELECT id, organization_id FROM Users WHERE email = ? LIMIT 1 FOR UPDATE",
+      [invite.email]
+    );
+
+    // An existing login can only be reused if it has no organization yet, or is
+    // already this employee's own login. Otherwise an invite could take over an account.
+    if (
+      existingUser &&
+      existingUser.organization_id !== null &&
+      existingUser.id !== invite.user_id
+    ) {
+      throw new HttpError(409, "An account with this email already exists");
+    }
+
+    const hashedPassword = await bcrypt.hash(password, 10);
+    const role = "employee";
+
+    let userId;
+
+    if (existingUser) {
+      userId = existingUser.id;
+      await connection.execute(
+        "UPDATE Users SET name = ?, password = ?, role = ?, organization_id = ? WHERE id = ?",
+        [invite.name, hashedPassword, role, invite.organization_id, userId]
+      );
+    } else {
+      const [userResult] = await connection.execute(
+        `INSERT INTO Users
+         (name, email, password, role, organization_id)
+         VALUES (?, ?, ?, ?, ?)`,
+        [invite.name, invite.email, hashedPassword, role, invite.organization_id]
+      );
+      userId = userResult.insertId;
+    }
+
+    await connection.execute(
+      "UPDATE employees SET user_id = ?, status = 'Active' WHERE id = ?",
+      [userId, invite.employeeId]
+    );
+
+    await connection.execute(
+      "UPDATE employee_invitees SET accepted_at = NOW() WHERE id = ?",
+      [invite.id]
+    );
+
+    await connection.commit();
+
+    const user = {
+      id: userId,
+      name: invite.name,
+      email: invite.email,
+      role,
+      organization_id: invite.organization_id,
+    };
+
+    return { token: signToken(user), user };
+  } catch (err) {
+    await connection.rollback();
+    throw err;
+  } finally {
+    connection.release();
+  }
 };

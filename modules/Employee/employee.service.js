@@ -1,11 +1,156 @@
 import pool from '../../config/database/db.js';
 import logActivity from '../../utils/activityLogger.js';
 import { HttpError } from '../../utils/httpError.js';
+import crypto from 'node:crypto';
+import { sendMails } from '../../config/mailer/mailer.js';
+import { buildEmployeeInviteEmail } from '../../config/mailer/templates/employee-invite.js';
 
 const UPDATABLE_COLUMNS = {
     name: 'name',
     email: 'email',
-    departmentId: 'Department_id'
+    phone: 'phone',
+    departmentId: 'department_id'
+};
+
+// Listed explicitly so the password column is never sent to a client.
+const EMPLOYEE_FIELDS = `
+    e.id,
+    e.name,
+    e.email,
+    e.phone,
+    e.department_id AS departmentId,
+    d.name AS departmentName,
+    e.created_at AS createdAt`;
+
+const EMPLOYEE_TABLES = `
+    employees e
+    LEFT JOIN department d ON d.id = e.department_id AND d.organization_id = e.organization_id`;
+
+const INVITE_TTL_HOURS = 48;
+
+function createInviteToken() {
+  const rawToken = crypto.randomBytes(32).toString("hex");
+  const tokenHash = crypto.createHash("sha256").update(rawToken).digest("hex");
+  const expiresAt = new Date(Date.now() + INVITE_TTL_HOURS * 60 * 60 * 1000);
+  return { rawToken, tokenHash, expiresAt };
+}
+
+export const findOrganizationName = async (organizationId) => {
+    const [organizations] = await pool.execute(
+        'SELECT name FROM organizations WHERE id = ?',
+        [organizationId]
+    );
+
+    if (organizations.length === 0) {
+        throw new HttpError(404, 'Organization does not exist');
+    }
+
+    return organizations[0].name;
+};
+
+export const inviteEmployees = async ({
+    name,
+    email,
+    phone = null,
+    departmentId = null,
+    organizationId,
+    organizationName,
+    userId
+}) => {
+    if (departmentId !== null) {
+        await assertDepartmentInOrganization(departmentId, organizationId);
+    }
+
+    const normalizedEmail = email.trim().toLowerCase();
+    const { rawToken, tokenHash, expiresAt } = createInviteToken();
+    const connection = await pool.getConnection();
+
+    try {
+        await connection.beginTransaction();
+
+        const [[existing]] = await connection.execute(
+            'SELECT id, status, organization_id, user_id FROM employees WHERE email = ?',
+            [normalizedEmail]
+        );
+        let employeeId;
+
+        if (existing) {
+            // Emails are unique across all organizations, so this may be another tenant's employee.
+            if (existing.organization_id !== organizationId) {
+                throw new HttpError(409, 'An employee with this email already exists');
+            }
+
+            if (existing.status === 'Active') {
+                throw new HttpError(400, 'Employee is already Active');
+            }
+        }
+
+        // Tell the admin now, because this person wouldn't be able to accept the invite.
+        const [[takenLogin]] = await connection.execute(
+            'SELECT id FROM Users WHERE email = ? AND organization_id IS NOT NULL LIMIT 1',
+            [normalizedEmail]
+        );
+
+        if (takenLogin && takenLogin.id !== existing?.user_id) {
+            throw new HttpError(409, 'An account with this email already exists');
+        }
+
+        if (existing) {
+            employeeId = existing.id;
+
+            await connection.execute(
+                "UPDATE employees SET status = 'Invited' WHERE id = ?",
+                [employeeId]
+            );
+
+            // Re-inviting: expire earlier links so only the newest one works.
+            await connection.execute(
+                'UPDATE employee_invitees SET expires_at = NOW() WHERE employee_id = ? AND accepted_at IS NULL',
+                [employeeId]
+            );
+        } else {
+            const [result] = await connection.execute(
+                `INSERT INTO employees (name, email, phone, department_id, organization_id, status)
+                 VALUES (?, ?, ?, ?, ?, 'Invited')`,
+                [name, normalizedEmail, phone, departmentId, organizationId]
+            );
+            employeeId = result.insertId;
+
+            await logActivity(connection, {
+                userId,
+                action: 'employee_created',
+                description: `A new employee, ${name}, was added`,
+                entityType: 'employee',
+                entityId: employeeId
+            });
+        }
+
+        await connection.execute(
+            'INSERT INTO employee_invitees (employee_id, token_hash, expires_at) VALUES (?, ?, ?)',
+            [employeeId, tokenHash, expiresAt]
+        );
+
+        await connection.commit();
+    } catch (err) {
+        await connection.rollback();
+
+        if (err.code === 'ER_DUP_ENTRY') {
+            throw new HttpError(409, 'An employee with this email already exists');
+        }
+
+        throw err;
+    } finally {
+        connection.release();
+    }
+
+    // Sent after the commit so a link never goes out for an invite that wasn't saved.
+    await sendMails(buildEmployeeInviteEmail({
+        email: normalizedEmail,
+        employeeName: name,
+        organizationName,
+        rawToken,
+        expiresInHours: INVITE_TTL_HOURS
+    }));
 };
 
 const assertDepartmentInOrganization = async (departmentId, organizationId) => {
@@ -73,12 +218,8 @@ export const findEmployees = async ({ organizationId, search, page, limit }) => 
     );
 
     const [employees] = await pool.execute(
-        `SELECT
-            e.id,
-            e.name,
-            e.email,
-            e.department_id AS departmentId
-         FROM employees e
+        `SELECT ${EMPLOYEE_FIELDS}
+         FROM ${EMPLOYEE_TABLES}
          WHERE e.organization_id = ? ${searchClause}
          ORDER BY e.id ASC
          LIMIT ? OFFSET ?`,
@@ -89,7 +230,13 @@ export const findEmployees = async ({ organizationId, search, page, limit }) => 
 };
 
 export const findEmployeeById = async (employeeId, organizationId) => {
-    const [employees] = await pool.execute('SELECT * FROM employees WHERE id=? AND organization_id=? LIMIT 1', [employeeId, organizationId]);
+    const [employees] = await pool.execute(
+        `SELECT ${EMPLOYEE_FIELDS}
+         FROM ${EMPLOYEE_TABLES}
+         WHERE e.id = ? AND e.organization_id = ?
+         LIMIT 1`,
+        [employeeId, organizationId]
+    );
 
     if (employees.length === 0) {
         throw new HttpError(404, 'Employee does not exist');
@@ -117,28 +264,24 @@ export const updateEmployee = async ({ employeeId, organizationId, changes }) =>
         await assertDepartmentInOrganization(changes.departmentId, organizationId);
     }
 
-    const [result] = await pool.execute(
-        `UPDATE employees SET ${updates.join(', ')} WHERE id=? AND organization_id=?`,
-        [...values, employeeId, organizationId]
-    );
+    try {
+        const [result] = await pool.execute(
+            `UPDATE employees SET ${updates.join(', ')} WHERE id=? AND organization_id=?`,
+            [...values, employeeId, organizationId]
+        );
 
-    if (result.affectedRows === 0) {
-        throw new HttpError(404, 'Employee Not Found');
+        if (result.affectedRows === 0) {
+            throw new HttpError(404, 'Employee Not Found');
+        }
+    } catch (err) {
+        if (err.code === 'ER_DUP_ENTRY') {
+            throw new HttpError(409, 'An employee with this email already exists');
+        }
+
+        throw err;
     }
 
-    const [[updatedEmployee]] = await pool.query(
-        `SELECT
-            id,
-            name,
-            email,
-            Department_id AS departmentId,
-            phone
-         FROM employees
-         WHERE id = ? AND organization_id = ?`,
-        [employeeId, organizationId]
-    );
-
-    return updatedEmployee;
+    return findEmployeeById(employeeId, organizationId);
 };
 
 export const deleteEmployee = async (employeeId, organizationId) => {

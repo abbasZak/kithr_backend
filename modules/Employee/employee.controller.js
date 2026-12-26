@@ -3,44 +3,64 @@ import * as employeeService from './employee.service.js';
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const PHONE_REGEX = /^\+?[0-9\s\-()]{7,20}$/;
 
+const cleanText = (value) => (typeof value === 'string' ? value.trim() : '');
+
+const cleanEmployee = ({ name, email, phone, departmentId }) => ({
+    name: cleanText(name),
+    email: cleanText(email).toLowerCase(),
+    phone: cleanText(phone),
+    departmentId: Number(departmentId)
+});
+
+const FIELD_CHECKS = {
+    name: {
+        isValid: (name) => name.length > 0 && name.length <= 120,
+        message: 'Valid employee name is required'
+    },
+    email: {
+        isValid: (email) => EMAIL_REGEX.test(email),
+        message: 'Valid email address is required'
+    },
+    phone: {
+        isValid: (phone) => PHONE_REGEX.test(phone),
+        message: 'Valid phone number is required'
+    },
+    departmentId: {
+        isValid: (departmentId) => Number.isInteger(departmentId) && departmentId > 0,
+        message: 'Valid department_id is required'
+    }
+};
+
+// Returns the message for the first invalid field, or undefined if all are valid.
+const findInvalidField = (employee) => {
+    const invalidField = Object.keys(employee).find(
+        (field) => !FIELD_CHECKS[field].isValid(employee[field])
+    );
+
+    return invalidField && FIELD_CHECKS[invalidField].message;
+};
+
 export const createEmployee = async (req, res, next) => {
     try {
         const { name, email, phone, department_id } = req.body;
+        const newEmployee = cleanEmployee({ name, email, phone, departmentId: department_id });
+        const problem = findInvalidField(newEmployee);
 
-        const cleanName = typeof name === 'string' ? name.trim() : '';
-        const cleanEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
-        const cleanPhone = typeof phone === 'string' ? phone.trim() : '';
-        const deptId = Number(department_id);
-
-        if (!cleanName || cleanName.length > 120) {
-            return res.status(400).json({ message: 'Valid employee name is required' });
+        if (problem) {
+            return res.status(400).json({ message: problem });
         }
 
-        if (!EMAIL_REGEX.test(cleanEmail)) {
-            return res.status(400).json({ message: 'Valid email address is required' });
-        }
+        const organizationId = req.user.organization_id;
+        const organizationName = await employeeService.findOrganizationName(organizationId);
 
-        if (!PHONE_REGEX.test(cleanPhone)) {
-            return res.status(400).json({ message: 'Valid phone number is required' });
-        }
-
-        if (!Number.isInteger(deptId) || deptId <= 0) {
-            return res.status(400).json({ message: 'Valid department_id is required' });
-        }
-
-        const employee = await employeeService.createEmployee({
-            name: cleanName,
-            email: cleanEmail,
-            phone: cleanPhone,
-            departmentId: deptId,
-            organizationId: req.user.organization_id,
+        await employeeService.inviteEmployees({
+            ...newEmployee,
+            organizationId,
+            organizationName,
             userId: req.user.id
         });
 
-        return res.status(201).json({
-            message: 'Employee created successfully',
-            employee
-        });
+        return res.status(201).json({ message: 'Employee invited successfully' });
     } catch (err) {
         next(err);
     }
@@ -91,10 +111,20 @@ export const updateEmployee = async (req, res, next) => {
             return res.status(400).json({ message: 'Employee id is not avalible' });
         }
 
+        const cleaned = cleanEmployee(req.body);
+        const changes = Object.fromEntries(
+            Object.entries(cleaned).filter(([field]) => req.body[field] != undefined)
+        );
+        const problem = findInvalidField(changes);
+
+        if (problem) {
+            return res.status(400).json({ message: problem });
+        }
+
         const employee = await employeeService.updateEmployee({
             employeeId,
             organizationId: req.user.organization_id,
-            changes: req.body
+            changes
         });
 
         return res.status(200).json({

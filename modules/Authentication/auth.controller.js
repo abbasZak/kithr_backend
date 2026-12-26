@@ -117,3 +117,28 @@ export const loginUser = async (req, res, next) => {
     next(err);
   }
 };
+
+export const acceptInvite = async (req, res, next) => {
+  try {
+    const { token, password } = req.body ?? {};
+
+    if (typeof token !== "string" || !token) {
+      return res.status(400).json({ message: "Invitation token is required" });
+    }
+
+    if (typeof password !== "string" || password.length < 6) {
+      return res.status(400).json({
+        message: "Password must be at least 6 characters long",
+      });
+    }
+
+    const result = await authService.acceptInvite({ token, password });
+
+    return res.status(201).json({
+      message: "Your account is ready",
+      ...result,
+    });
+  } catch (err) {
+    next(err);
+  }
+};
