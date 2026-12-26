@@ -9,6 +9,7 @@ import departmentRoute from './modules/Department/department.route.js';
 import roleRoute from './modules/Role/role.route.js';
 import attendanceRoute from './modules/Attendance/attendance.route.js';
 import dashboardRoute from './modules/Dashboard/dashboard.route.js';
+import leaveRoute from './modules/Leave/leave.route.js';
 import { HttpError } from './utils/httpError.js';
 
 const app = express();
@@ -48,6 +49,8 @@ app.use(
     authorizeRoles('organization_admin', 'admin', 'hr'),
     dashboardRoute
 );
+app.use('/api/leave', authenticateToken, requireOrganization, leaveRoute);
+
 app.get('/api', (req, res) => {
     const data = "Hello World";
     res.json(data)

@@ -7,14 +7,16 @@ export const getStats = async (organizationId) => {
     [[attendanceCheckInRow]],
     [[attendanceCheckOutRow]],
     [[abentRow]],
-    [[presentRow]]
+    [[presentRow]],
+    [[lateRow]]
   ] = await Promise.all([
     pool.execute('SELECT COUNT(*) AS total_employees FROM employees WHERE organization_id=?', [organizationId]),
     pool.execute('SELECT COUNT(*) AS total_departments FROM department WHERE organization_id=?', [organizationId]),
     pool.execute('SELECT COUNT(*) AS total_checkIn FROM attendance a INNER JOIN employees e ON e.id = a.employee_id WHERE e.organization_id=? AND a.check_in >= CURDATE() AND a.check_in < CURDATE() + INTERVAL 1 DAY', [organizationId]),
     pool.execute('SELECT COUNT(*) AS total_checkOut FROM attendance a INNER JOIN employees e ON e.id = a.employee_id WHERE e.organization_id=? AND a.check_out >= CURDATE() AND a.check_out < CURDATE() + INTERVAL 1 DAY', [organizationId]),
     pool.execute('SELECT COUNT(e.id) AS total_absent_today FROM employees e LEFT JOIN attendance a ON a.employee_id = e.id AND a.Check_in IS NOT NULL AND a.Check_in >= CURDATE() AND a.Check_in < CURDATE() + INTERVAL 1 DAY WHERE a.id IS NULL AND e.organization_id=?', [organizationId]),
-    pool.execute('SELECT COUNT(DISTINCT e.id) AS total_present_today FROM employees e INNER JOIN attendance a ON a.employee_id = e.id AND a.check_in >= CURDATE() AND a.check_in < CURDATE() + INTERVAL 1 DAY WHERE e.organization_id=?', [organizationId])
+    pool.execute('SELECT COUNT(DISTINCT e.id) AS total_present_today FROM employees e INNER JOIN attendance a ON a.employee_id = e.id AND a.check_in >= CURDATE() AND a.check_in < CURDATE() + INTERVAL 1 DAY WHERE e.organization_id=?', [organizationId]),
+    pool.execute("SELECT COUNT(DISTINCT e.id) AS total_late_today FROM employees e INNER JOIN attendance a ON a.employee_id = e.id AND DATE(a.check_in) = CURDATE() AND TIME(a.check_in) > '09:00:00' WHERE e.organization_id=?", [organizationId])
   ]);
 
   const totalEmployees = Number(employeeRow?.total_employees ?? 0);
@@ -30,7 +32,8 @@ export const getStats = async (organizationId) => {
     total_checkIns: totalCheckedIns,
     total_checkOut: totalCheckedOuts,
     total_absent_today: totalAbsentToday,
-    present_today: presentToday
+    present_today: presentToday,
+    late_today: Number(lateRow?.total_late_today ?? 0)
   };
 };
 

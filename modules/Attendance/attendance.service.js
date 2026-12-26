@@ -53,7 +53,7 @@ export const checkIn = async ({ employeeId, organizationId, checkInTime, userId 
             `INSERT INTO attendance
              (employee_id, check_in)
              VALUES (?, ?)`,
-            [employeeId, checkInTime]
+            [employeeId, new Date(checkInTime)]
         );
 
         // Record activity
@@ -142,13 +142,29 @@ export const checkOut = async ({ employeeId, organizationId, userId }) => {
     }
 };
 
-export const findAttendance = async (organizationId) => {
+// Attendance for one day (YYYY-MM-DD), or today if no date is given.
+export const findAttendance = async (organizationId, date = null) => {
     const [attendances] = await pool.execute(
-        `SELECT a.employee_id, a.check_in, a.check_out
-         FROM attendance a
-         INNER JOIN employees e ON e.id = a.employee_id
-         WHERE e.organization_id = ?`,
-        [organizationId]
+        `SELECT 
+            e.id AS employee_id,
+            e.name AS employee_name,
+            d.name AS department_name,
+            a.check_in,
+            a.check_out,
+            CASE
+                WHEN a.id IS NULL THEN 'Absent'
+                WHEN a.check_out IS NOT NULL THEN 'Checked Out'
+                WHEN TIME(a.check_in) > '09:00:00' THEN 'Late'
+                ELSE 'Present'
+            END AS status
+         FROM employees e
+         LEFT JOIN department d ON d.id = e.department_id
+         LEFT JOIN attendance a 
+            ON a.employee_id = e.id
+            AND DATE(a.check_in) = COALESCE(?, CURDATE())
+         WHERE e.organization_id = ?
+         ORDER BY e.name ASC`,
+        [date, organizationId]
     );
 
     return attendances;

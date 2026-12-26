@@ -37,16 +37,24 @@ export const createAttendance = async (req, res, next) => {
 
 export const getAttendance = async (req, res, next) => {
     try {
-        const attendances = await attendanceService.findAttendance(req.user.organization_id);
+        const { date } = req.query;
+        if (date !== undefined && (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date))) {
+            return res.status(400).json({
+                message: 'Attendance date must use YYYY-MM-DD format'
+            });
+        }
 
+        const attendances = await attendanceService.findAttendance(req.user.organization_id, date ?? null);
         return res.status(200).json({
             message: 'Attendance received successfully',
-            attendance: attendances[0]
+            attendance: attendances
         });
     } catch (err) {
         next(err);
     }
 };
+
+// eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpZCI6MSwicm9sZSI6ImVtcGxveWVlIiwib3JnYW5pemF0aW9uX2lkIjoyLCJpYXQiOjE3OTgyODI1MjksImV4cCI6MTc5ODI4NjEyOX0.WC2qHY-oA7oQXbqhed2AL-QPiCOIAEgVGa0eBGZv7mA
 
 export const getAttendanceById = async (req, res, next) => {
     try {
