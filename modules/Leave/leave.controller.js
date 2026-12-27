@@ -1,4 +1,5 @@
-import { createLeaveType, findLeaveTypes } from './leave.service.js';
+import { createLeaveType, findLeaveTypes, insertLeaveRequest } from './leave.service.js';
+
 
 export const createLeaveTypeAdmin = async (req, res, next) => {
     try {
@@ -73,3 +74,75 @@ export const getLeaveTypes = async (req, res, next) => {
         next(err);
     }
 };
+
+export const createLeaveRequests = async (req, res, next) => {
+    try {
+        const {
+            employee_id,
+            leave_type_id,
+            start_date,
+            end_date,
+            total_days,
+            reason
+        } = req.body;
+
+        const cleanEmployeeId = Number(employee_id);
+        const cleanLeaveTypeId = Number(leave_type_id);
+        const cleanTotalDays = Number(total_days);
+        const cleanReason = typeof reason === 'string' ? reason.trim() : '';
+
+        if ( cleanEmployeeId <=0 || !Number.isInteger(cleanEmployeeId)) {
+            return res.status(400).json({
+                message: 'Invalid Employee id'
+            });
+        }
+
+        if ( cleanLeaveTypeId <=0 || !Number.isInteger(cleanLeaveTypeId)) {
+            return res.status(400).json({
+                message: 'Invalid Leave Type id'
+            });
+        }
+
+        if ( start_date > end_date ) {
+            return res.status(400).json({
+                message: 'Start date is higher than the end date'
+            })
+        }
+
+         if ( cleanTotalDays <=0 || !Number.isInteger(cleanTotalDays)) {
+            return res.status(400).json({
+                message: 'Total days should not be less or equal to zero'
+            });
+        }
+
+        if (!cleanReason) {
+            return res.status(400).json({
+                message: 'Please provide a reason'
+            })
+        }
+
+        const leaveRequest = await insertLeaveRequest({
+            employee_id: cleanEmployeeId,
+            userId: req.user.id,
+            organization_id: req.user.organization_id,
+            leave_type_id: cleanLeaveTypeId,
+            start_date,
+            end_date,
+            total_days: cleanTotalDays,
+            reason: cleanReason,
+            status: 'pending',
+            reviewed_by: null,
+            rejection_reason: null
+        });
+
+        return res.status(201).json({
+            success: true,
+            message: 'Leave request submitted successfully',
+            data: leaveRequest
+        });
+
+    } catch (err) {
+        next(err);
+    }
+}
+
