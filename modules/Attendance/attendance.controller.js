@@ -54,8 +54,6 @@ export const getAttendance = async (req, res, next) => {
     }
 };
 
-// eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpZCI6MSwicm9sZSI6ImVtcGxveWVlIiwib3JnYW5pemF0aW9uX2lkIjoyLCJpYXQiOjE3OTgyODI1MjksImV4cCI6MTc5ODI4NjEyOX0.WC2qHY-oA7oQXbqhed2AL-QPiCOIAEgVGa0eBGZv7mA
-
 export const getAttendanceById = async (req, res, next) => {
     try {
         const attendanceId = parseInt(req.params.id, 10);

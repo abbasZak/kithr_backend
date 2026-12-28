@@ -1,4 +1,11 @@
-import { createLeaveType, findLeaveTypes, insertLeaveRequest } from './leave.service.js';
+import {
+    createLeaveType,
+    findLeaveRequests,
+    findLeaveTypes,
+    insertLeaveRequest,
+    reviewLeaveRequest,
+    updateLeaveType
+} from './leave.service.js';
 
 
 export const createLeaveTypeAdmin = async (req, res, next) => {
@@ -75,6 +82,33 @@ export const getLeaveTypes = async (req, res, next) => {
     }
 };
 
+export const updateLeaveTypeAdmin = async (req, res, next) => {
+    try {
+        const leaveTypeId = Number(req.params.leaveTypeId);
+
+        if (!Number.isInteger(leaveTypeId) || leaveTypeId <= 0) {
+            return res.status(400).json({
+                success: false,
+                message: 'Invalid leave type ID'
+            });
+        }
+
+        const leaveType = await updateLeaveType(
+            leaveTypeId,
+            req.user.organization_id,
+            req.body
+        );
+
+        return res.status(200).json({
+            success: true,
+            message: 'Leave type updated successfully',
+            data: leaveType
+        });
+    } catch (err) {
+        next(err);
+    }
+};
+
 export const createLeaveRequests = async (req, res, next) => {
     try {
         const {
@@ -124,6 +158,7 @@ export const createLeaveRequests = async (req, res, next) => {
         const leaveRequest = await insertLeaveRequest({
             employee_id: cleanEmployeeId,
             userId: req.user.id,
+            userRole: req.user.role,
             organization_id: req.user.organization_id,
             leave_type_id: cleanLeaveTypeId,
             start_date,
@@ -146,3 +181,68 @@ export const createLeaveRequests = async (req, res, next) => {
     }
 }
 
+export const getLeaveRequests = async (req, res, next) => {
+    try {
+        const leaveRequests = await findLeaveRequests(req.user.organization_id);
+
+        return res.status(200).json({
+            success: true,
+            message: 'Leave requests retrieved successfully',
+            data: leaveRequests
+        });
+    } catch (err) {
+        next(err);
+    }
+};
+
+export const reviewLeaveRequestAdmin = async (req, res, next) => {
+    try {
+        const leaveRequestId = Number(req.params.leaveRequestId);
+        const { status, rejection_reason } = req.body ?? {};
+        const cleanRejectionReason = typeof rejection_reason === 'string' ? rejection_reason.trim() : '';
+
+        if (!Number.isInteger(leaveRequestId) || leaveRequestId <= 0) {
+            return res.status(400).json({
+                success: false,
+                message: 'Invalid leave request ID'
+            });
+        }
+
+        if (status !== 'approved' && status !== 'rejected') {
+            return res.status(400).json({
+                success: false,
+                message: 'Status must be approved or rejected'
+            });
+        }
+
+        if (status === 'rejected' && !cleanRejectionReason) {
+            return res.status(400).json({
+                success: false,
+                message: 'Please provide a reason for the rejection'
+            });
+        }
+
+        if (cleanRejectionReason.length > 200) {
+            return res.status(400).json({
+                success: false,
+                message: 'Rejection reason should not be more than 200 characters'
+            });
+        }
+
+        const leaveRequest = await reviewLeaveRequest({
+            leaveRequestId,
+            organizationId: req.user.organization_id,
+            userId: req.user.id,
+            status,
+            rejectionReason: status === 'rejected' ? cleanRejectionReason : null
+        });
+
+        return res.status(200).json({
+            success: true,
+            message: `Leave request ${status} successfully`,
+            data: leaveRequest
+        });
+    } catch (err) {
+        next(err);
+    }
+};
