@@ -1,7 +1,7 @@
 import express from 'express';
 import { createAttendance, getAttendanceById 
     , getAttendance
-} from '../controllers/attendanceController.js';
+} from './attendance.controller.js';
 
 const router = express.Router();
 

@@ -1,7 +1,7 @@
 import express from 'express';
 import { createEmployee, getEmployee, 
     updateEmployee, deleteEmployee, getEmployeeById } 
-from '../controllers/employeeController.js';
+from './employee.controller.js';
 
 const router = express.Router();
 

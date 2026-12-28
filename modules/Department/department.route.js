@@ -2,7 +2,7 @@ import express from 'express';
 import { createDepartment, getDepartments, 
     getDepatmentById, editDepartment  
 } 
-from '../controllers/departmentController.js'
+from './department.controller.js'
 
 const router = express.Router();
 

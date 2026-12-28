@@ -1,13 +1,16 @@
 import express from "express";
 import cors from 'cors';
-import authenticationRoute from './routes/authenticationRoute.js';
+import authenticationRoute from './modules/Authentication/auth.route.js';
 import { authenticateToken } from './middlewares/authenticationMiddleware.js'
 import { authorizeRoles } from './middlewares/authorizeMiddleware.js'
-import employeeRoute from './routes/employeeRoute.js';
-import departmentRoute from './routes/departmentRoute.js';
-import roleRoute from './routes/roleRoute.js';
-import attendanceRoute from './routes/attendanceRoute.js';
-import dashboardRoute from './routes/dashboardRoute.js';
+import { requireOrganization } from './middlewares/requireOrganization.js';
+import employeeRoute from './modules/Employee/employee.route.js';
+import departmentRoute from './modules/Department/department.route.js';
+import roleRoute from './modules/Role/role.route.js';
+import attendanceRoute from './modules/Attendance/attendance.route.js';
+import dashboardRoute from './modules/Dashboard/dashboard.route.js';
+import leaveRoute from './modules/Leave/leave.route.js';
+import { HttpError } from './utils/httpError.js';
 
 const app = express();
 const port = process.env.PORT || 3001; 
@@ -35,22 +38,29 @@ app.get(
     }
 );
 
-app.use('/api/employees', authenticateToken, authorizeRoles('hr', 'admin', 'organization_admin'), employeeRoute);
-app.use('/api/departments', authenticateToken, departmentRoute);
-app.use('/api/roles', roleRoute);
-app.use('/api/attendances', attendanceRoute);
+app.use('/api/employees', authenticateToken, requireOrganization, authorizeRoles('hr', 'admin', 'organization_admin'), employeeRoute);
+app.use('/api/departments', authenticateToken, requireOrganization, departmentRoute);
+app.use('/api/roles', authenticateToken, requireOrganization, authorizeRoles('hr', 'admin', 'organization_admin'), roleRoute);
+app.use('/api/attendances', authenticateToken, requireOrganization, authorizeRoles('hr', 'admin', 'organization_admin'), attendanceRoute);
 app.use(
     '/api/dashboard',
     authenticateToken,
+    requireOrganization,
     authorizeRoles('organization_admin', 'admin', 'hr'),
     dashboardRoute
 );
+app.use('/api/leave', authenticateToken, requireOrganization, leaveRoute);
+
 app.get('/api', (req, res) => {
     const data = "Hello World";
     res.json(data)
 })
 
 app.use((err, req, res, next) => {
+    if (err instanceof HttpError) {
+        return res.status(err.statusCode).json({ message: err.message });
+    }
+
     console.error(err.stack);
     res.status(500).json({message: "Something went wrong"});
 })

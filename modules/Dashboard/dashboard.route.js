@@ -1,6 +1,6 @@
 import express from 'express';
 import { getDashboardStats, getRecentActivities, getAttendanceRecord } 
-from '../controllers/dashboardController.js';
+from './dashboard.controller.js';
 
 const router = express.Router();
 
