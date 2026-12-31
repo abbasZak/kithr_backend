@@ -4,6 +4,8 @@ import bcrypt from 'bcrypt';
 import jwt from 'jsonwebtoken';
 import "dotenv/config";
 import { HttpError } from '../../utils/httpError.js';
+import { buildDetailsUpdate, toDetailsError } from '../Employee/employeeDetails.js';
+import { EXITED_MESSAGE, HAS_EXITED } from '../Employee/employeeStatus.js';
 
 const signToken = ({ id, role, organization_id }) =>
   jwt.sign({ id, role, organization_id }, process.env.JWT_SECRET, {
@@ -110,13 +112,19 @@ export const registerOrganization = async ({ user, organization }) => {
 
 export const login = async ({ email, password }) => {
   const [existingUser] = await pool.execute(
-    "SELECT id, name, email, role, organization_id, password FROM Users WHERE email=? LIMIT 1",
+    `SELECT id, name, email, role, organization_id, password, ${HAS_EXITED}
+     FROM Users WHERE email=? LIMIT 1`,
     [email]
   );
   const user = existingUser[0];
 
   if (!user || !(await bcrypt.compare(password, user.password))) {
     throw new HttpError(401, "Invalid email or password");
+  }
+
+  // Only after the password check, so strangers can't find out who has left
+  if (user.hasExited) {
+    throw new HttpError(403, EXITED_MESSAGE);
   }
 
   return {
@@ -131,10 +139,37 @@ export const login = async ({ email, password }) => {
   };
 };
 
-// Turns an invited employee into a user who can log in.
-export const acceptInvite = async ({ token, password }) => {
-  // Only the hash is stored, so hash the token from the link to look it up.
-  const tokenHash = crypto.createHash("sha256").update(token).digest("hex");
+// Only the hash is stored, so hash the token from the link to look it up.
+const hashInviteToken = (token) =>
+  crypto.createHash("sha256").update(token).digest("hex");
+
+const OPEN_INVITE = `
+  i.token_hash = ?
+  AND i.accepted_at IS NULL
+  AND i.expires_at > NOW()
+  AND e.status = 'Invited'`;
+
+const INVALID_INVITE = "This invitation link is invalid or has expired";
+
+export const findInvite = async (token) => {
+  const [[invite]] = await pool.execute(
+    `SELECT e.name, e.email, o.name AS organizationName
+     FROM employee_invitees i
+     JOIN employees e ON e.id = i.employee_id
+     JOIN organizations o ON o.id = e.organization_id
+     WHERE ${OPEN_INVITE}`,
+    [hashInviteToken(token)]
+  );
+
+  if (!invite) {
+    throw new HttpError(400, INVALID_INVITE);
+  }
+
+  return invite;
+};
+
+// Turns an invited employee into a user who can log in, and saves their details.
+export const acceptInvite = async ({ token, password, details }) => {
   const connection = await pool.getConnection();
 
   try {
@@ -145,16 +180,13 @@ export const acceptInvite = async ({ token, password }) => {
       `SELECT i.id, e.id AS employeeId, e.user_id, e.name, e.email, e.organization_id
        FROM employee_invitees i
        JOIN employees e ON e.id = i.employee_id
-       WHERE i.token_hash = ?
-         AND i.accepted_at IS NULL
-         AND i.expires_at > NOW()
-         AND e.status <> 'Active'
+       WHERE ${OPEN_INVITE}
        FOR UPDATE`,
-      [tokenHash]
+      [hashInviteToken(token)]
     );
 
     if (!invite) {
-      throw new HttpError(400, "This invitation link is invalid or has expired");
+      throw new HttpError(400, INVALID_INVITE);
     }
 
     const [[existingUser]] = await connection.execute(
@@ -193,9 +225,11 @@ export const acceptInvite = async ({ token, password }) => {
       userId = userResult.insertId;
     }
 
+    const { assignments, values } = buildDetailsUpdate(details);
+
     await connection.execute(
-      "UPDATE employees SET user_id = ?, status = 'Active' WHERE id = ?",
-      [userId, invite.employeeId]
+      `UPDATE employees SET user_id = ?, status = 'Onboarding', ${assignments} WHERE id = ?`,
+      [userId, ...values, invite.employeeId]
     );
 
     await connection.execute(
@@ -216,7 +250,7 @@ export const acceptInvite = async ({ token, password }) => {
     return { token: signToken(user), user };
   } catch (err) {
     await connection.rollback();
-    throw err;
+    throw toDetailsError(err);
   } finally {
     connection.release();
   }

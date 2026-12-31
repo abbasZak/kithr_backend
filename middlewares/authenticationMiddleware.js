@@ -1,5 +1,6 @@
 import jwt from 'jsonwebtoken';
 import pool from '../config/database/db.js';
+import { EXITED_MESSAGE, HAS_EXITED } from '../modules/Employee/employeeStatus.js';
 
 export const authenticateToken = async (req, res, next) => {
     const authHeader = req.headers.authorization;
@@ -23,16 +24,22 @@ export const authenticateToken = async (req, res, next) => {
 
     try {
         const [existingUser] = await pool.execute(
-            "SELECT id, name, email, role, organization_id FROM Users WHERE id = ? LIMIT 1",
+            `SELECT id, name, email, role, organization_id, ${HAS_EXITED}
+             FROM Users WHERE id = ? LIMIT 1`,
             [decoded.id]
         );
 
-        const user = existingUser[0];
+        const { hasExited, ...user } = existingUser[0] ?? {};
 
-        if ( !user ) {
+        if ( !user.id ) {
             return res.status(400).json({ message: "User no longer exists" });
         }
-        
+
+        // Ends sessions that were already open when they left
+        if (hasExited) {
+            return res.status(401).json({ message: EXITED_MESSAGE });
+        }
+
         req.user = user;
         next();
     } catch (err) {

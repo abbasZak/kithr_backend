@@ -42,6 +42,18 @@ controller (request validation and responses) and a service (business logic and 
 └── server.js
 ```
 
+## Roles and access
+
+- `Users.role` is the access level. `organization_admin`, `admin` and `hr` can use the whole
+  admin portal. Only `organization_admin` can manage roles and access.
+- An `employee` can also be given roles (`user_roles`). Each role is a set of permissions
+  (`role_permissions`) and opens only the parts of the admin portal it allows.
+- Protect a route with `authorizePermissions('employees.view')`. It passes if the user has
+  any of the listed permissions. New permissions need a row in `permissions` (add a migration).
+- If a permission needs another one to be useful, set its `required_permission_id`. The required
+  permission is then added to the role automatically. Only one level is followed, so point it at
+  a permission that has no requirement of its own.
+
 ## Installation and setup instructions
 ## Installation and Setup
 

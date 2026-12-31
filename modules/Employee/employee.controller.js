@@ -1,7 +1,8 @@
 import * as employeeService from './employee.service.js';
+import { PHONE_REGEX } from './employeeDetails.js';
+import { ASSIGNABLE_STATUSES, EMPLOYEE_STATUSES } from './employeeStatus.js';
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const PHONE_REGEX = /^\+?[0-9\s\-()]{7,20}$/;
 
 const cleanText = (value) => (typeof value === 'string' ? value.trim() : '');
 
@@ -28,6 +29,10 @@ const FIELD_CHECKS = {
     departmentId: {
         isValid: (departmentId) => Number.isInteger(departmentId) && departmentId > 0,
         message: 'Valid department_id is required'
+    },
+    status: {
+        isValid: (status) => ASSIGNABLE_STATUSES.includes(status),
+        message: `Status must be one of: ${ASSIGNABLE_STATUSES.join(', ')}`
     }
 };
 
@@ -77,9 +82,16 @@ export const getEmployee = async (req, res, next) => {
             ? 10
             : Math.min(100, Math.max(1, parsedLimit));
 
-        const { employees, total } = await employeeService.findEmployees({
+        const { status } = req.query;
+
+        if (status && !EMPLOYEE_STATUSES.includes(status)) {
+            return res.status(400).json({ message: 'Unknown employee status' });
+        }
+
+        const { employees, total, statusCounts } = await employeeService.findEmployees({
             organizationId: req.user.organization_id,
             search,
+            status,
             page,
             limit
         });
@@ -89,6 +101,7 @@ export const getEmployee = async (req, res, next) => {
         return res.status(200).json({
             message: 'Employees retrieved successfully',
             data: employees,
+            statusCounts,
             pagination: {
                 total,
                 totalPages,
@@ -111,7 +124,7 @@ export const updateEmployee = async (req, res, next) => {
             return res.status(400).json({ message: 'Employee id is not avalible' });
         }
 
-        const cleaned = cleanEmployee(req.body);
+        const cleaned = { ...cleanEmployee(req.body), status: req.body.status };
         const changes = Object.fromEntries(
             Object.entries(cleaned).filter(([field]) => req.body[field] != undefined)
         );
@@ -124,7 +137,9 @@ export const updateEmployee = async (req, res, next) => {
         const employee = await employeeService.updateEmployee({
             employeeId,
             organizationId: req.user.organization_id,
-            changes
+            changes,
+            actorId: req.user.id,
+            actorRole: req.user.role
         });
 
         return res.status(200).json({
@@ -146,7 +161,11 @@ export const deleteEmployee = async (req, res, next) => {
             });
         }
 
-        await employeeService.deleteEmployee(employeeId, req.user.organization_id);
+        await employeeService.deleteEmployee({
+            employeeId,
+            organizationId: req.user.organization_id,
+            actorRole: req.user.role
+        });
 
         return res.status(200).json({
             message: 'Employees Deleted Successfully'

@@ -1,4 +1,6 @@
 import * as authService from './auth.service.js';
+import { findUserAccess } from '../Role/role.service.js';
+import { parseEmployeeDetails } from '../Employee/employeeDetails.js';
 
 const employeeRanges = new Set([
   "1-10",
@@ -118,9 +120,39 @@ export const loginUser = async (req, res, next) => {
   }
 };
 
+// The user's access as it is now, so a change shows up without signing in again.
+export const getSession = async (req, res, next) => {
+  try {
+    return res.status(200).json({
+      message: "Session retrieved successfully",
+      user: { ...req.user, ...(await findUserAccess(req.user)) },
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+// Lets the onboarding page greet the person, and reject a dead link before they type anything.
+export const getInvite = async (req, res, next) => {
+  try {
+    const { token } = req.body ?? {};
+
+    if (typeof token !== "string" || !token) {
+      return res.status(400).json({ message: "Invitation token is required" });
+    }
+
+    return res.status(200).json({
+      message: "Invitation retrieved successfully",
+      data: await authService.findInvite(token),
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
 export const acceptInvite = async (req, res, next) => {
   try {
-    const { token, password } = req.body ?? {};
+    const { token, password, details: rawDetails } = req.body ?? {};
 
     if (typeof token !== "string" || !token) {
       return res.status(400).json({ message: "Invitation token is required" });
@@ -132,7 +164,13 @@ export const acceptInvite = async (req, res, next) => {
       });
     }
 
-    const result = await authService.acceptInvite({ token, password });
+    const { details, problem } = parseEmployeeDetails(rawDetails);
+
+    if (problem) {
+      return res.status(400).json({ message: problem });
+    }
+
+    const result = await authService.acceptInvite({ token, password, details });
 
     return res.status(201).json({
       message: "Your account is ready",

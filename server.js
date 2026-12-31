@@ -3,6 +3,7 @@ import cors from 'cors';
 import authenticationRoute from './modules/Authentication/auth.route.js';
 import { authenticateToken } from './middlewares/authenticationMiddleware.js'
 import { authorizeRoles } from './middlewares/authorizeMiddleware.js'
+import { authorizePermissions } from './middlewares/authorizeAssignedRoles.js'
 import { requireOrganization } from './middlewares/requireOrganization.js';
 import employeeRoute from './modules/Employee/employee.route.js';
 import departmentRoute from './modules/Department/department.route.js';
@@ -10,6 +11,7 @@ import roleRoute from './modules/Role/role.route.js';
 import attendanceRoute from './modules/Attendance/attendance.route.js';
 import dashboardRoute from './modules/Dashboard/dashboard.route.js';
 import leaveRoute from './modules/Leave/leave.route.js';
+import meRoute from './modules/Me/me.route.js';
 import { HttpError } from './utils/httpError.js';
 
 const app = express();
@@ -38,18 +40,20 @@ app.get(
     }
 );
 
-app.use('/api/employees', authenticateToken, requireOrganization, authorizeRoles('hr', 'admin', 'organization_admin'), employeeRoute);
+// Employee, department, attendance and leave routes check permissions themselves
+app.use('/api/employees', authenticateToken, requireOrganization, employeeRoute);
 app.use('/api/departments', authenticateToken, requireOrganization, departmentRoute);
-app.use('/api/roles', authenticateToken, requireOrganization, authorizeRoles('hr', 'admin', 'organization_admin'), roleRoute);
-app.use('/api/attendances', authenticateToken, requireOrganization, authorizeRoles('hr', 'admin', 'organization_admin'), attendanceRoute);
+app.use('/api/roles', authenticateToken, requireOrganization, roleRoute);
+app.use('/api/attendances', authenticateToken, requireOrganization, attendanceRoute);
 app.use(
     '/api/dashboard',
     authenticateToken,
     requireOrganization,
-    authorizeRoles('organization_admin', 'admin', 'hr'),
+    authorizePermissions('dashboard.view'),
     dashboardRoute
 );
 app.use('/api/leave', authenticateToken, requireOrganization, leaveRoute);
+app.use('/api/me', authenticateToken, requireOrganization, meRoute);
 
 app.get('/api', (req, res) => {
     const data = "Hello World";

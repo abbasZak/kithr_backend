@@ -23,11 +23,14 @@ export function buildEmployeeInviteEmail({
       "",
       `You have been invited to set up your account on ${organizationName}.`,
       `Open this link within ${expiresInHours} hours: ${inviteUrl}`,
+      "",
+      "Have your NIN, bank account and next of kin details ready.",
     ].join("\n"),
     html: `
       <p>Hi ${escapeHtml(employeeName || "there")},</p>
       <p>You have been invited to set up your account on <strong>${escapeHtml(organizationName)}</strong>.</p>
-      <p><a href="${inviteUrl}">Accept invitation &amp; set password</a></p>
+      <p><a href="${inviteUrl}">Accept invitation &amp; set up your account</a></p>
+      <p>Have your NIN, bank account and next of kin details ready.</p>
       <p>This link expires in ${expiresInHours} hours.</p>
     `.trim(),
     meta: { inviteUrl, expiresInHours },

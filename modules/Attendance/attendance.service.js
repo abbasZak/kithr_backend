@@ -143,6 +143,7 @@ export const checkOut = async ({ employeeId, organizationId, userId }) => {
 };
 
 // Attendance for one day (YYYY-MM-DD), or today if no date is given.
+// People who left are only listed on days they checked in, never as absent.
 export const findAttendance = async (organizationId, date = null) => {
     const [attendances] = await pool.execute(
         `SELECT 
@@ -162,9 +163,34 @@ export const findAttendance = async (organizationId, date = null) => {
          LEFT JOIN attendance a 
             ON a.employee_id = e.id
             AND DATE(a.check_in) = COALESCE(?, CURDATE())
-         WHERE e.organization_id = ?
+         WHERE e.organization_id = ? AND (e.status <> 'Exited' OR a.id IS NOT NULL)
          ORDER BY e.name ASC`,
         [date, organizationId]
+    );
+
+    return attendances;
+};
+
+// One employee's check-ins for a month (YYYY-MM), newest first.
+export const findEmployeeAttendance = async (employeeId, month) => {
+    const firstDay = `${month}-01`;
+    const [attendances] = await pool.execute(
+        `SELECT a.id, DATE_FORMAT(a.check_in, '%Y-%m-%d') AS date,
+                e.id AS employee_id, e.name AS employee_name, d.name AS department_name,
+                a.check_in, a.check_out,
+                CASE
+                    WHEN a.check_out IS NOT NULL THEN 'Checked Out'
+                    WHEN TIME(a.check_in) > '09:00:00' THEN 'Late'
+                    ELSE 'Present'
+                END AS status
+         FROM attendance a
+         INNER JOIN employees e ON e.id = a.employee_id
+         LEFT JOIN department d ON d.id = e.department_id
+         WHERE a.employee_id = ?
+           AND a.check_in >= ?
+           AND a.check_in < DATE_ADD(CAST(? AS DATE), INTERVAL 1 MONTH)
+         ORDER BY a.check_in DESC`,
+        [employeeId, firstDay, firstDay]
     );
 
     return attendances;

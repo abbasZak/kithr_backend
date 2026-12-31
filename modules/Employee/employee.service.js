@@ -4,12 +4,15 @@ import { HttpError } from '../../utils/httpError.js';
 import crypto from 'node:crypto';
 import { sendMails } from '../../config/mailer/mailer.js';
 import { buildEmployeeInviteEmail } from '../../config/mailer/templates/employee-invite.js';
+import { EMPLOYEE_DETAIL_FIELDS } from './employeeDetails.js';
+import { EMPLOYEE_STATUSES } from './employeeStatus.js';
 
 const UPDATABLE_COLUMNS = {
     name: 'name',
     email: 'email',
     phone: 'phone',
-    departmentId: 'department_id'
+    departmentId: 'department_id',
+    status: 'status'
 };
 
 // Listed explicitly so the password column is never sent to a client.
@@ -18,6 +21,7 @@ const EMPLOYEE_FIELDS = `
     e.name,
     e.email,
     e.phone,
+    e.status,
     e.department_id AS departmentId,
     d.name AS departmentName,
     e.created_at AS createdAt`;
@@ -80,8 +84,9 @@ export const inviteEmployees = async ({
                 throw new HttpError(409, 'An employee with this email already exists');
             }
 
-            if (existing.status === 'Active') {
-                throw new HttpError(400, 'Employee is already Active');
+            // Only someone who never accepted, or who has left, can be invited again
+            if (!['Invited', 'Inactive', 'Exited'].includes(existing.status)) {
+                throw new HttpError(400, 'This person is already an employee');
             }
         }
 
@@ -153,7 +158,7 @@ export const inviteEmployees = async ({
     }));
 };
 
-const assertDepartmentInOrganization = async (departmentId, organizationId) => {
+export const assertDepartmentInOrganization = async (departmentId, organizationId) => {
     const [departments] = await pool.execute(
         'SELECT id FROM department WHERE id = ? AND organization_id = ?',
         [departmentId, organizationId]
@@ -205,33 +210,45 @@ export const createEmployee = async ({ name, email, phone, departmentId, organiz
     }
 };
 
-export const findEmployees = async ({ organizationId, search, page, limit }) => {
+// Also counts how many match the search in every status, for the tabs above the list.
+export const findEmployees = async ({ organizationId, search, status, page, limit }) => {
     const offset = (page - 1) * limit;
     const searchClause = search ? 'AND (e.name LIKE ? OR e.email LIKE ?)' : '';
     const searchParams = search ? [`%${search}%`, `%${search}%`] : [];
 
-    const [[{ total }]] = await pool.execute(
-        `SELECT COUNT(*) AS total
+    const statusClause = status ? 'AND e.status = ?' : '';
+    const statusParams = status ? [status] : [];
+
+    const [countRows] = await pool.execute(
+        `SELECT e.status, COUNT(*) AS total
          FROM employees e
-         WHERE e.organization_id = ? ${searchClause}`,
+         WHERE e.organization_id = ? ${searchClause}
+         GROUP BY e.status`,
         [organizationId, ...searchParams]
     );
+    const statusCounts = Object.fromEntries(EMPLOYEE_STATUSES.map((name) => [name, 0]));
+    for (const row of countRows) statusCounts[row.status] = row.total;
+
+    const total = status
+        ? statusCounts[status]
+        : Object.values(statusCounts).reduce((sum, count) => sum + count, 0);
 
     const [employees] = await pool.execute(
         `SELECT ${EMPLOYEE_FIELDS}
          FROM ${EMPLOYEE_TABLES}
-         WHERE e.organization_id = ? ${searchClause}
+         WHERE e.organization_id = ? ${searchClause} ${statusClause}
          ORDER BY e.id ASC
          LIMIT ? OFFSET ?`,
-        [organizationId, ...searchParams, limit, offset]
+        [organizationId, ...searchParams, ...statusParams, limit, offset]
     );
 
-    return { employees, total };
+    return { employees, total, statusCounts };
 };
 
+// Only the single-employee view includes the NIN and bank details, never the list.
 export const findEmployeeById = async (employeeId, organizationId) => {
     const [employees] = await pool.execute(
-        `SELECT ${EMPLOYEE_FIELDS}
+        `SELECT ${EMPLOYEE_FIELDS}, ${EMPLOYEE_DETAIL_FIELDS}
          FROM ${EMPLOYEE_TABLES}
          WHERE e.id = ? AND e.organization_id = ?
          LIMIT 1`,
@@ -245,7 +262,37 @@ export const findEmployeeById = async (employeeId, organizationId) => {
     return employees[0];
 };
 
-export const updateEmployee = async ({ employeeId, organizationId, changes }) => {
+// Locks the employee together with the role of their login, if they have one.
+const lockEmployee = async (connection, employeeId, organizationId) => {
+    const [[employee]] = await connection.execute(
+        `SELECT e.name, e.status, e.user_id, u.role
+         FROM employees e
+         LEFT JOIN Users u ON u.id = e.user_id AND u.organization_id = e.organization_id
+         WHERE e.id = ? AND e.organization_id = ?
+         FOR UPDATE`,
+        [employeeId, organizationId]
+    );
+
+    if (!employee) {
+        throw new HttpError(404, 'Employee does not exist');
+    }
+
+    return employee;
+};
+
+// Used when someone leaves, so admin access can't outlive the job.
+const removeAdminAccess = async (connection, { user_id, role }, actorRole) => {
+    if (role !== null && role !== 'employee' && actorRole !== 'organization_admin') {
+        throw new HttpError(403, 'Only the organization admin can remove an administrator');
+    }
+
+    if (role !== null && role !== 'organization_admin') {
+        await connection.execute("UPDATE Users SET role = 'employee' WHERE id = ?", [user_id]);
+        await connection.execute('DELETE FROM user_roles WHERE user_id = ?', [user_id]);
+    }
+};
+
+export const updateEmployee = async ({ employeeId, organizationId, changes, actorId, actorRole }) => {
     const updates = [];
     const values = [];
 
@@ -264,38 +311,85 @@ export const updateEmployee = async ({ employeeId, organizationId, changes }) =>
         await assertDepartmentInOrganization(changes.departmentId, organizationId);
     }
 
+    const connection = await pool.getConnection();
+
     try {
-        const [result] = await pool.execute(
+        await connection.beginTransaction();
+
+        const current = await lockEmployee(connection, employeeId, organizationId);
+        const isNewStatus = changes.status !== undefined && changes.status !== current.status;
+
+        if (isNewStatus && current.status === 'Invited') {
+            throw new HttpError(409, 'The status can be changed once they accept their invitation');
+        }
+
+        if (isNewStatus && changes.status === 'Exited') {
+            // Exited people can't log in, so this would lock everyone out of managing access
+            if (current.role === 'organization_admin') {
+                throw new HttpError(409, 'The organization admin cannot be marked as exited');
+            }
+
+            await removeAdminAccess(connection, current, actorRole);
+        }
+
+        await connection.execute(
             `UPDATE employees SET ${updates.join(', ')} WHERE id=? AND organization_id=?`,
             [...values, employeeId, organizationId]
         );
 
-        if (result.affectedRows === 0) {
-            throw new HttpError(404, 'Employee Not Found');
+        if (isNewStatus) {
+            await logActivity(connection, {
+                userId: actorId,
+                action: 'employee_status_changed',
+                description: `${changes.name ?? current.name} was moved from ${current.status} to ${changes.status}`,
+                entityType: 'employee',
+                entityId: employeeId
+            });
         }
+
+        await connection.commit();
     } catch (err) {
+        await connection.rollback();
+
         if (err.code === 'ER_DUP_ENTRY') {
             throw new HttpError(409, 'An employee with this email already exists');
         }
 
         throw err;
+    } finally {
+        connection.release();
     }
 
-    return findEmployeeById(employeeId, organizationId);
+    // Without the NIN and bank details, which not everyone who can edit may see
+    const [[employee]] = await pool.execute(
+        `SELECT ${EMPLOYEE_FIELDS} FROM ${EMPLOYEE_TABLES} WHERE e.id = ? AND e.organization_id = ?`,
+        [employeeId, organizationId]
+    );
+
+    return employee;
 };
 
-export const deleteEmployee = async (employeeId, organizationId) => {
-    try {
-        const [result] = await pool.execute('DELETE FROM employees WHERE id=? AND organization_id=?', [employeeId, organizationId]);
+export const deleteEmployee = async ({ employeeId, organizationId, actorRole }) => {
+    const connection = await pool.getConnection();
 
-        if (result.affectedRows === 0) {
-            throw new HttpError(404, 'Employees Does Not Exists');
-        }
+    try {
+        await connection.beginTransaction();
+
+        const employee = await lockEmployee(connection, employeeId, organizationId);
+
+        await removeAdminAccess(connection, employee, actorRole);
+        await connection.execute('DELETE FROM employees WHERE id = ?', [employeeId]);
+
+        await connection.commit();
     } catch (err) {
+        await connection.rollback();
+
         if (err.code === 'ER_ROW_IS_REFERENCED_2') {
             throw new HttpError(409, 'Cannot delete employee because related records exist');
         }
 
         throw err;
+    } finally {
+        connection.release();
     }
 };

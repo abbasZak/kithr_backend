@@ -1,11 +1,13 @@
 import {
     createLeaveType,
+    findLeaveBalances,
     findLeaveRequests,
     findLeaveTypes,
     insertLeaveRequest,
     reviewLeaveRequest,
     updateLeaveType
 } from './leave.service.js';
+import { countWorkingDays, parseDay } from '../../utils/workingDays.js';
 
 
 export const createLeaveTypeAdmin = async (req, res, next) => {
@@ -116,13 +118,11 @@ export const createLeaveRequests = async (req, res, next) => {
             leave_type_id,
             start_date,
             end_date,
-            total_days,
             reason
         } = req.body;
 
         const cleanEmployeeId = Number(employee_id);
         const cleanLeaveTypeId = Number(leave_type_id);
-        const cleanTotalDays = Number(total_days);
         const cleanReason = typeof reason === 'string' ? reason.trim() : '';
 
         if ( cleanEmployeeId <=0 || !Number.isInteger(cleanEmployeeId)) {
@@ -137,15 +137,33 @@ export const createLeaveRequests = async (req, res, next) => {
             });
         }
 
-        if ( start_date > end_date ) {
+        const start = parseDay(start_date);
+        const end = parseDay(end_date);
+
+        if (!start || !end) {
+            return res.status(400).json({
+                message: 'Dates must be real dates in YYYY-MM-DD format'
+            });
+        }
+
+        if ( start > end ) {
             return res.status(400).json({
                 message: 'Start date is higher than the end date'
             })
         }
 
-         if ( cleanTotalDays <=0 || !Number.isInteger(cleanTotalDays)) {
+        if (end - start > 366 * 24 * 60 * 60 * 1000) {
             return res.status(400).json({
-                message: 'Total days should not be less or equal to zero'
+                message: 'A leave request cannot be longer than a year'
+            });
+        }
+
+        // Counted here because a total sent by the browser can't be trusted
+        const totalDays = countWorkingDays(start, end);
+
+        if (totalDays === 0) {
+            return res.status(400).json({
+                message: 'These dates are all on a weekend, so no leave is needed'
             });
         }
 
@@ -153,6 +171,12 @@ export const createLeaveRequests = async (req, res, next) => {
             return res.status(400).json({
                 message: 'Please provide a reason'
             })
+        }
+
+        if (cleanReason.length > 200) {
+            return res.status(400).json({
+                message: 'Reason should not be more than 200 characters'
+            });
         }
 
         const leaveRequest = await insertLeaveRequest({
@@ -163,7 +187,7 @@ export const createLeaveRequests = async (req, res, next) => {
             leave_type_id: cleanLeaveTypeId,
             start_date,
             end_date,
-            total_days: cleanTotalDays,
+            total_days: totalDays,
             reason: cleanReason,
             status: 'pending',
             reviewed_by: null,
@@ -189,6 +213,45 @@ export const getLeaveRequests = async (req, res, next) => {
             success: true,
             message: 'Leave requests retrieved successfully',
             data: leaveRequests
+        });
+    } catch (err) {
+        next(err);
+    }
+};
+
+export const getLeaveBalances = async (req, res, next) => {
+    try {
+        const employeeId = Number(req.params.employeeId);
+        const year = req.query.year === undefined
+            ? new Date().getFullYear()
+            : Number(req.query.year);
+
+        if (!Number.isInteger(employeeId) || employeeId <= 0) {
+            return res.status(400).json({
+                success: false,
+                message: 'Invalid employee ID'
+            });
+        }
+
+        if (!Number.isInteger(year) || year < 2000 || year > 2100) {
+            return res.status(400).json({
+                success: false,
+                message: 'Invalid year'
+            });
+        }
+
+        const leaveBalances = await findLeaveBalances({
+            employeeId,
+            organizationId: req.user.organization_id,
+            userId: req.user.id,
+            userRole: req.user.role,
+            year
+        });
+
+        return res.status(200).json({
+            success: true,
+            message: 'Leave balances retrieved successfully',
+            data: leaveBalances
         });
     } catch (err) {
         next(err);

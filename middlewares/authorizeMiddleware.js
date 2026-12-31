@@ -1,5 +1,8 @@
 import pool from '../config/database/db.js';
 
+// These can do everything in the admin portal, except manage roles.
+export const ADMIN_ROLES = ['organization_admin', 'admin', 'hr'];
+
 export const authorizeRoles = (...allowedRoles) => {
     return (req, res, next) => {
         if (!req.user || !req.user.role || !req.user.id) {
